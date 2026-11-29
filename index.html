@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Udhaar Awaaz</title>
+<style>
+:root{--paper:#f1f5ec;--ink:#1d2a2a;--maroon:#7a1f2b;--ochre:#b7791f;--rule:#c9d6c3;--muted:#5d6b65}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.4 "Noto Sans Devanagari",system-ui,sans-serif;max-width:480px;margin-inline:auto;padding:18px 16px 40px}
+h1{font-size:26px;margin:0 0 2px;color:var(--maroon)}
+.sub{margin:0 0 18px;color:var(--muted);font-size:14px}
+#mic{display:block;margin:6px auto 8px;width:132px;height:132px;border-radius:50%;border:0;background:var(--maroon);color:#fff;font-size:15px;font-weight:600;cursor:pointer;box-shadow:0 0 0 8px #7a1f2b22}
+#mic.on{animation:pulse 1.1s infinite}
+#mic:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--ochre);outline-offset:3px}
+@keyframes pulse{50%{box-shadow:0 0 0 18px #7a1f2b11}}
+@media (prefers-reduced-motion:reduce){#mic.on{animation:none}}
+#status{text-align:center;color:var(--muted);font-size:14px;margin:0 0 14px}
+#reply{font-size:19px;font-weight:600;min-height:28px;margin:0 0 4px}
+#heard{color:var(--muted);font-size:14px;min-height:20px;margin:0 0 14px}
+#confirm{display:none;border:2px dashed var(--ochre);padding:12px;margin:0 0 16px;background:#fffdf5}
+#confirm p{margin:0 0 10px;font-weight:600}
+.row{display:flex;gap:10px}
+.row button{flex:1;padding:12px;font-size:16px;font-weight:600;border:2px solid var(--ink);background:#fff;cursor:pointer}
+.row .yes{background:var(--ink);color:#fff}
+h2{font-size:15px;margin:22px 0 4px;color:var(--muted);font-weight:600}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;justify-content:space-between;padding:9px 2px;border-bottom:1px solid var(--rule)}
+li b{font-variant-numeric:tabular-nums}
+.typed{display:flex;gap:8px;margin-top:6px}
+.typed input{flex:1;padding:10px;font-size:15px;border:1px solid var(--ink);background:#fff;min-width:0}
+.typed button{padding:10px 14px;border:0;background:var(--ink);color:#fff;font-weight:600;cursor:pointer}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chips button{border:1px solid var(--rule);background:#fff;padding:6px 10px;font-size:13px;cursor:pointer}
+.log li{font-size:14px;color:var(--muted)}
+</style>
+</head>
+<body>
+<h1>उधार आवाज़</h1>
+<p class="sub">Udhaar Awaaz: boliye, hisaab apne aap likha jayega</p>
+
+<button id="mic" aria-label="Mic">Mic dabaiye</button>
+<p id="status">Mic dabaiye</p>
+<p id="reply" aria-live="polite">Namaste! Boliye: "Ramesh ne 450 ka saaman liya, udhaar"</p>
+<p id="heard"></p>
+
+<div id="confirm">
+  <p id="confirmText"></p>
+  <div class="row"><button class="yes" id="yes">Haan</button><button id="no">Nahi</button></div>
+</div>
+
+<h2>Customers (baaki rakam)</h2>
+<ul id="list"></ul>
+
+<h2>Mic nahi chal raha? Likh kar try karein</h2>
+<div class="typed"><input id="typed" placeholder="Ramesh ne 200 diye"><button id="send">Bhejo</button></div>
+<div class="chips" id="chips"></div>
+
+<h2>Aakhri entries</h2>
+<ul id="log" class="log"></ul>
+
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'udhaar-awaaz-v1';
+const seed = () => ({customers:{Ramesh:450,Sunita:1200,Mohan:300,Geeta:800,Hari:150},log:[]});
+let db;
+try { db = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { db = seed(); }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
+
+const PAY = /diye|diya|दिए|दिये|दिया|jama|जमा|wapas|वापस|paid|lauta|लौटा/i;
+const QUERY = /baaki|baki|बाकी|balance|kitna|कितना|hisaab|हिसाब/i;
+const TODAY = /aaj|आज|today/i;
+const NO = /nahi|nahin|नहीं|नही|galat|गलत|\bno\b/i;
+const YES = /haan|\bhan\b|हाँ|हां|हा\b|sahi|सही|\byes\b|\bok|theek|ठीक/i;
+
+const norm = s => s.replace(/[०-९]/g, d => '०१२३४५६७८९'.indexOf(d))
+  .replace(/(\d),(\d)/g, '$1$2').replace(/[,।?!"]/g, ' ').replace(/\s+/g, ' ').trim();
+const findName = n => Object.keys(db.customers).find(k => k.toLowerCase() === n.toLowerCase());
+
+function getAmount(t) {
+  const m = t.match(/(\d+)\s*(sau|सौ|hazaar|hazar|हज़ार|हजार)?/i);
+  if (!m) return null;
+  let n = parseInt(m[1], 10); const u = (m[2] || '').toLowerCase();
+  if (u === 'sau' || u === 'सौ') n *= 100; else if (u) n *= 1000;
+  return n;
+}
+function getName(t) {
+  const x = t.replace(/\d+/g, ' ').replace(/\s+/g, ' ').trim();
+  const m = x.match(/^(.+?)\s+(ne|ने|ka|का|ki|की|ko|को)(\s|$)/i);
+  const n = (m ? m[1] : x.split(' ')[0] || '').trim();
+  return n.charAt(0).toUpperCase() + n.slice(1);
+}
+
+function say(text, after) {
+  $('reply').textContent = text;
+  if (!('speechSynthesis' in window)) { if (after) after(); return; }
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'hi-IN'; u.rate = 0.95;
+  u.onend = () => { if (after) after(); };
+  u.onerror = () => { if (after) after(); };
+  speechSynthesis.speak(u);
+}
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, pending = null;
+
+function listen() {
+  if (!SR) { say('Is browser mein awaaz nahi chalti. Neeche likh kar try karein.'); return; }
+  rec = new SR();
+  rec.lang = 'hi-IN'; rec.interimResults = false; rec.maxAlternatives = 1;
+  let got = false, err = '';
+  rec.onstart = () => { listening = true; $('mic').classList.add('on'); $('status').textContent = 'Sun raha hoon...'; };
+  rec.onresult = e => { got = true; const r = e.results[0][0]; handle(r.transcript, r.confidence); };
+  rec.onerror = e => { err = e.error; };
+  rec.onend = () => {
+    listening = false; $('mic').classList.remove('on'); $('status').textContent = 'Mic dabaiye';
+    if (!got && err !== 'aborted') {
+      if (err === 'not-allowed') say('Mic ki permission dein.');
+      else say('Kuch suna nahi, phir se boliye.');
+    }
+  };
+  try { rec.start(); } catch (e) {}
+}
+
+function handle(raw, conf) {
+  const t = norm(raw);
+  $('heard').textContent = 'Suna: "' + raw + '"';
+  if (pending) {
+    if (NO.test(t)) { cancel(); return; }
+    if (YES.test(t)) { commit(); return; }
+    say('Haan ya nahi boliye.', listen); return;
+  }
+  if (conf > 0 && conf < 0.5) { say('Awaaz saaf nahi aayi, phir se boliye.'); return; }
+  const amt = getAmount(t);
+  if (QUERY.test(t) && amt == null) {
+    if (TODAY.test(t)) { summary(); return; }
+    balance(getName(t)); return;
+  }
+  if (!amt) { say('Rakam samajh nahi aayi. Jaise boliye: Ramesh ne 450 ka saaman liya, udhaar.'); return; }
+  const name = getName(t);
+  if (!name) { say('Naam samajh nahi aaya, phir se boliye.'); return; }
+  const found = findName(name);
+  pending = { name: found || name, isNew: !found, amt, type: PAY.test(t) ? 'pay' : 'credit' };
+  const q = pending.type === 'pay'
+    ? pending.name + ' ne ' + amt + ' rupaye diye, sahi hai?'
+    : (pending.isNew ? 'Naya customer ' : '') + pending.name + ', ' + amt + ' rupaye udhaar, sahi hai?';
+  $('confirmText').textContent = q; $('confirm').style.display = 'block';
+  say(q, listen);
+}
+
+function commit() {
+  const p = pending; pending = null; $('confirm').style.display = 'none';
+  if (!(p.name in db.customers)) db.customers[p.name] = 0;
+  db.customers[p.name] = Math.max(0, db.customers[p.name] + (p.type === 'pay' ? -p.amt : p.amt));
+  db.log.unshift({n: p.name, a: p.amt, t: p.type, d: new Date().toDateString()});
+  db.log = db.log.slice(0, 50);
+  save(); render();
+  const bal = db.customers[p.name];
+  say(p.type === 'pay'
+    ? p.name + ' ka ' + p.amt + ' jama. Ab ' + bal + ' rupaye baaki hain.'
+    : p.name + ' ka ' + p.amt + ' udhaar jod diya. Ab ' + bal + ' rupaye baaki hain.');
+}
+function cancel() {
+  pending = null; $('confirm').style.display = 'none';
+  say('Theek hai, phir se boliye.');
+}
+function balance(name) {
+  const f = findName(name);
+  if (!f) { say(name + ' naam ka koi customer nahi mila.'); return; }
+  say(f + ' ka ' + db.customers[f] + ' rupaye baaki hai.');
+}
+function summary() {
+  const d = new Date().toDateString();
+  const today = db.log.filter(x => x.d === d);
+  const given = today.filter(x => x.t === 'credit').reduce((s, x) => s + x.a, 0);
+  const got = today.filter(x => x.t === 'pay').reduce((s, x) => s + x.a, 0);
+  const top = Object.entries(db.customers).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  say('Aaj ' + given + ' rupaye udhaar diya aur ' + got + ' jama hue. Sabse zyada baaki: '
+    + top.map(([n, v]) => n + ' ka ' + v).join(', ') + '.');
+}
+
+function li(left, right) {
+  const el = document.createElement('li');
+  const a = document.createElement('span'); a.textContent = left;
+  const b = document.createElement('b'); b.textContent = right;
+  el.append(a, b); return el;
+}
+function render() {
+  const list = $('list'); list.replaceChildren();
+  Object.entries(db.customers).sort((a, b) => b[1] - a[1])
+    .forEach(([n, v]) => list.append(li(n, '₹' + v)));
+  const log = $('log'); log.replaceChildren();
+  db.log.slice(0, 5).forEach(x => log.append(li(x.n + (x.t === 'pay' ? ' (jama)' : ' (udhaar)'), (x.t === 'pay' ? '-' : '+') + '₹' + x.a)));
+}
+
+$('mic').onclick = () => { if (listening && rec) rec.stop(); else listen(); };
+$('yes').onclick = () => { if (pending) commit(); };
+$('no').onclick = () => { if (pending) cancel(); };
+$('send').onclick = () => { const v = $('typed').value.trim(); if (v) { $('typed').value = ''; handle(v, 1); } };
+['Ramesh ne 450 ka saaman liya udhaar', 'Ramesh ne 200 diye', 'Ramesh ka kitna baaki hai', 'Aaj ka hisaab', 'haan', 'nahi']
+  .forEach(s => { const b = document.createElement('button'); b.textContent = s; b.onclick = () => handle(s, 1); $('chips').append(b); });
+render();
+</script>
+</body>
+</html>
